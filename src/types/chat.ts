@@ -1,10 +1,18 @@
-export type TicketStatus = 'Aguardando analista' | 'Em andamento' | 'Aprovado' | 'Resolvido' | 'Cancelado';
+
+export type TicketStatus =
+  | 'Aguardando analista'
+  | 'Em andamento'
+  | 'Aprovado'
+  | 'Resolvido'
+  | 'Cancelado'
+  | 'Aberto';
 
 export interface TicketItem {
-  id: string; // ex: "INC-20311"
-  title: string; // ex: "Notebook lento após atualização"
+  id: string; // Código visível: INC-20311
+  databaseId: string; // ID interno do banco
+  title: string;
   status: TicketStatus;
-  date: string; // ex: "16 out"
+  date: string;
   description?: string;
   category?: string;
   priority?: 'Baixa' | 'Média' | 'Alta' | 'Crítica';
