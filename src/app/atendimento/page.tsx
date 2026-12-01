@@ -64,6 +64,9 @@ export default function AtendimentoPage() {
 const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
 const [isCheckingSession, setIsCheckingSession] = useState(true);
 const [messages, setMessages] = useState<Message[]>([]);
+const [conversationStatus, setConversationStatus] = useState<
+  'AGENT' | 'WAITING_ANALYST' | 'ANALYST' | 'CLOSED'
+>('AGENT');
 
 useEffect(() => {
   async function checkSession() {
@@ -149,6 +152,7 @@ if (!conversationResponse.ok) {
 }
 
 const conversationData = await conversationResponse.json();
+setConversationStatus(conversationData.conversation.status);
 
 const savedMessages: Message[] =
   conversationData.conversation.messages.map(
@@ -185,7 +189,11 @@ const ticketListMessage: Message = {
   }),
 };
 
-setMessages([...initialMessages, ticketListMessage]);
+if (conversationData.conversation.status === 'AGENT') {
+  setMessages([...initialMessages, ticketListMessage]);
+} else {
+  setMessages(initialMessages);
+}
     } catch (error) {
       console.error('Erro ao verificar sessão:', error);
       router.replace('/');
@@ -249,21 +257,47 @@ setMessages([...initialMessages, ticketListMessage]);
         slaDeadline < now,
     };
 
-    const agentResponseMsg: Message = {
-      id: `agent-${crypto.randomUUID()}`,
-      sender: 'agent',
-      actionsDone: [`consultou o ${selectedTicket.id}`],
-      content: 'Consultei seu chamado e encontrei as informações mais recentes. Confira os detalhes abaixo.',
-      ticketDetailCard: selectedTicket,
-      quickOptions: [
-        'Falar com um analista',
-        'Adicionar informação',
-        'Não, obrigado',
-      ],
-      timestamp: timestamp(),
-    };
+  const agentResponse = await fetch(
+  '/api/conversations/agent-response',
+  {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      ticketId: selectedTicket.databaseId,
+    }),
+  }
+);
 
-    setMessages((prev) => [...prev, agentResponseMsg]);
+if (!agentResponse.ok) {
+  throw new Error('Não foi possível salvar a resposta do agente.');
+}
+
+const agentData = await agentResponse.json();
+
+const agentResponseMsg: Message = {
+  id: agentData.message.id,
+  sender: 'agent',
+  actionsDone: [`consultou o ${selectedTicket.id}`],
+  content: agentData.message.content,
+  ticketDetailCard: selectedTicket,
+  quickOptions: [
+    'Falar com um analista',
+    'Adicionar informação',
+    'Não, obrigado',
+  ],
+  timestamp: new Date(agentData.message.createdAt).toLocaleTimeString(
+    'pt-BR',
+    {
+      hour: '2-digit',
+      minute: '2-digit',
+    }
+  ),
+};
+
+setMessages((prev) => [...prev, agentResponseMsg]);
+
   } catch (error) {
     console.error('Erro ao consultar chamado:', error);
 
@@ -282,7 +316,7 @@ setMessages([...initialMessages, ticketListMessage]);
   if (!text.trim()) return;
 
   const newMessage: Message = {
-    id: Date.now().toString(),
+    id: `user-${crypto.randomUUID()}`,
     sender: 'user',
     content: text.trim(),
     timestamp: new Date().toLocaleTimeString('pt-BR', {
@@ -331,6 +365,58 @@ setMessages([...initialMessages, ticketListMessage]);
         console.error('Erro ao salvar mensagem:', error);
       }
     };
+  
+    const handleQuickOption = async (option: string) => {
+    if (option === 'Falar com um analista') {
+      try {
+        const response = await fetch('/api/conversations/transfer', {
+          method: 'POST',
+        });
+
+        const data = await response.json();
+
+        if (!response.ok) {
+          throw new Error(
+            data.error || 'Não foi possível transferir a conversa.'
+          );
+        }
+
+        const systemMessage: Message = {
+          id: data.message.id,
+          sender: 'agent',
+          content: data.message.content,
+          timestamp: new Date(data.message.createdAt).toLocaleTimeString(
+            'pt-BR',
+            {
+              hour: '2-digit',
+              minute: '2-digit',
+            }
+          ),
+        };
+
+        setMessages((prev) => [...prev, systemMessage]);
+      } catch (error) {
+        console.error('Erro ao transferir conversa:', error);
+
+        const errorMessage: Message = {
+          id: `agent-${crypto.randomUUID()}`,
+          sender: 'agent',
+          content:
+            'Não consegui encaminhar sua conversa para um analista. Tente novamente.',
+          timestamp: new Date().toLocaleTimeString('pt-BR', {
+            hour: '2-digit',
+            minute: '2-digit',
+          }),
+        };
+
+        setMessages((prev) => [...prev, errorMessage]);
+      }
+
+      return;
+    }
+
+    await handleSendMessage(option);
+  };
 
   if (isCheckingSession || !currentUser) {
   return (
@@ -361,7 +447,7 @@ setMessages([...initialMessages, ticketListMessage]);
                   draftCard={msg.draftCard}
                   ticketList={msg.ticketList}
                   ticketDetailCard={msg.ticketDetailCard}
-                  onSelectOption={(opt) => handleSendMessage(opt)}
+                  onSelectOption={handleQuickOption}
                   onSelectTicket={handleSelectTicket}
                 />
               )
@@ -369,11 +455,24 @@ setMessages([...initialMessages, ticketListMessage]);
           </div>
         </main>
 
-        <ChatInput
-          onSendMessage={handleSendMessage}
-          messageCount={messages.length}
-          maxMessages={30}
-        />
+      {conversationStatus === 'AGENT' ? (
+      <ChatInput
+        onSendMessage={handleSendMessage}
+        messageCount={messages.length}
+        maxMessages={30}
+      />
+    ) : (
+      <div className="p-4 bg-white border-t border-slate-200">
+        <div className="max-w-4xl mx-auto rounded-lg bg-blue-50 border border-blue-200 p-4">
+          <p className="text-sm text-blue-800 font-medium">
+            Sua conversa está aguardando um analista.
+          </p>
+          <p className="text-xs text-blue-600 mt-1">
+            Você poderá enviar novas mensagens quando o atendimento for liberado.
+          </p>
+        </div>
+      </div>
+    )}
       </div>
     </div>
   );

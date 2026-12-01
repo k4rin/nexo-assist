@@ -5,12 +5,14 @@ interface ChatInputProps {
   onSendMessage: (message: string) => void;
   messageCount: number;
   maxMessages?: number;
+  disabled?: boolean;
 }
 
 export const ChatInput: React.FC<ChatInputProps> = ({
   onSendMessage,
   messageCount,
   maxMessages = 30,
+  disabled = false,
 }) => {
   const [text, setText] = useState('');
 
@@ -28,13 +30,14 @@ export const ChatInput: React.FC<ChatInputProps> = ({
           <input
             type="text"
             value={text}
+            disabled={disabled}
             onChange={(e) => setText(e.target.value)}
             placeholder="Escreva para o Nexo..."
             className="flex-1 px-3 py-2 text-sm text-slate-800 placeholder-slate-400 focus:outline-none"
           />
           <button
             type="submit"
-            disabled={!text.trim()}
+            disabled={disabled || !text.trim()}
             className="bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white p-2 rounded-md transition-colors flex items-center justify-center"
           >
             <ArrowUp size={16} />

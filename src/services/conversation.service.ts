@@ -84,3 +84,68 @@ export async function getConversationHistory(conversationId: string) {
     },
   });
 }
+export async function transferConversationToAnalyst(
+  conversationId: string
+) {
+  return prisma.$transaction(async (tx) => {
+    const updatedConversation = await tx.conversation.updateMany({
+      where: {
+        id: conversationId,
+        status: "AGENT",
+      },
+      data: {
+        status: "WAITING_ANALYST",
+      },
+    });
+
+    if (updatedConversation.count === 0) {
+      return null;
+    }
+
+    const message = await tx.message.create({
+      data: {
+        conversationId,
+        content:
+          "Sua conversa foi encaminhada para um analista. Aguarde enquanto alguém assume seu atendimento.",
+        sender: "SYSTEM",
+      },
+    });
+
+    await tx.conversation.update({
+      where: {
+        id: conversationId,
+      },
+      data: {
+        messageCount: {
+          increment: 1,
+        },
+      },
+    });
+
+    return message;
+  });
+}
+export async function getWaitingAnalystConversations() {
+  return prisma.conversation.findMany({
+    where: {
+      status: "WAITING_ANALYST",
+    },
+    include: {
+      employee: {
+        select: {
+          id: true,
+          name: true,
+          email: true,
+        },
+      },
+      messages: {
+        orderBy: {
+          createdAt: "asc",
+        },
+      },
+    },
+    orderBy: {
+      updatedAt: "asc",
+    },
+  });
+}

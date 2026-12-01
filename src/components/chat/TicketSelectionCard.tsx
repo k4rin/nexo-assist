@@ -35,7 +35,6 @@ export const TicketSelectionCard: React.FC<TicketSelectionCardProps> = ({
       {tickets.map((ticket) => (
         <label
           key={ticket.id}
-          onClick={() => handleSelect(ticket)}
           className={`flex items-center justify-between p-3 rounded-md cursor-pointer transition-colors ${
             selectedId === ticket.id ? 'bg-blue-50/50' : 'hover:bg-slate-50'
           }`}
