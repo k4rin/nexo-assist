@@ -5,13 +5,17 @@ import { useRouter } from 'next/navigation';
 import { ConversationsSidebar } from '@/components/analyst/ConversationSidebar';
 import { AnalystRightPanel } from '@/components/analyst/AnalystRightPanel';
 import { Send, ArrowLeftRight, XCircle, LogOut } from 'lucide-react';
-import { AnalystConversation } from '@/types/analyst';
+import { AnalystConversation, AnalystMessage } from '@/types/analyst';
 
 export default function AnalistaPage() {
   const router = useRouter();
-
-const [isCheckingSession, setIsCheckingSession] = useState(true);
-const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const [isCheckingSession, setIsCheckingSession] = useState(true);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const [conversations, setConversations] = useState<AnalystConversation[]>([]);
+  const [selectedId, setSelectedId] = useState<string>('');
+  const [isLoadingConversations, setIsLoadingConversations] = useState(true);
+  const [conversationError, setConversationError] = useState('');
+ 
 
 useEffect(() => {
   async function checkSession() {
@@ -29,52 +33,158 @@ useEffect(() => {
         router.replace('/atendimento');
         return;
       }
+
+const conversationsResponse = await fetch('/api/analyst/conversations');
+
+if (!conversationsResponse.ok) {
+  throw new Error('Não foi possível carregar as conversas.');
+}
+
+const conversationsData = await conversationsResponse.json();
+
+const mappedConversations: AnalystConversation[] =
+  conversationsData.conversations.map(
+    (conversation: {
+      id: string;
+      employee: {
+        name: string;
+        email: string;
+      };
+      messages: {
+        id: string;
+        content: string;
+        sender: 'EMPLOYEE' | 'AGENT' | 'ANALYST' | 'SYSTEM';
+        createdAt: string;
+      }[];
+      status: string;
+    }) => {
+      const lastMessage =
+        conversation.messages[conversation.messages.length - 1];
+
+      return {
+        id: conversation.id,
+        clientName: conversation.employee.name,
+        clientEmail: conversation.employee.email,
+        messages: conversation.messages.map((message) => ({
+          id: message.id,
+          content: message.content,
+          sender: message.sender,
+          createdAt: message.createdAt,
+        })),
+        lastMessage: lastMessage?.content ?? 'Conversa transferida',
+        time: lastMessage
+          ? new Date(lastMessage.createdAt).toLocaleTimeString('pt-BR', {
+              hour: '2-digit',
+              minute: '2-digit',
+            })
+          : '',
+        status:
+          conversation.status === 'WAITING_ANALYST'
+            ? 'aguardando'
+            : 'em_atendimento',
+        badgeText:
+          conversation.status === 'WAITING_ANALYST'
+            ? 'Aguardando atendimento'
+            : 'Em atendimento',
+      };
+    }
+  );
+
+setConversations(mappedConversations);
+
+if (mappedConversations.length > 0) {
+  setSelectedId(mappedConversations[0].id);
+}
+      
     } catch (error) {
-      console.error('Erro ao verificar sessão:', error);
-      router.replace('/');
+  console.error('Erro ao carregar painel do analista:', error);
+
+  setConversationError(
+    error instanceof Error
+      ? error.message
+      : 'Ocorreu um erro inesperado.'
+  );
     } finally {
       setIsCheckingSession(false);
+      setIsLoadingConversations(false);
     }
   }
 
   checkSession();
-}, [router]);
-  const mockConversations: AnalystConversation[] = [
-    {
-      id: '1',
-      clientName: 'Ana Souza',
-      clientEmail: 'ana.souza@nexo.com.br',
-      department: 'Financeiro',
-      currentTicketId: 'INC-20311',
-      lastMessage: 'Posso sim, está ligado.',
-      time: '10:05',
-      status: 'em_atendimento',
-      badgeText: 'Você está atendendo',
-    },
-    {
-      id: '2',
-      clientName: 'Carla Mendes',
-      clientEmail: 'carla.mendes@nexo.com.br',
-      department: 'RH',
-      currentTicketId: 'REQ-10501',
-      lastMessage: 'Preciso de acesso ao SAP ainda hoje',
-      time: '09:58',
-      status: 'aguardando',
-      badgeText: 'Transferida · contato em 25 min',
-      unreadCount: 1,
-    },
-  ];
+  }, [router]);
+  
 
-  const [selectedId, setSelectedId] = useState<string>('1');
-  const activeConversation = mockConversations.find(c => c.id === selectedId) || mockConversations[0];
+  const activeConversation =
+  conversations.find((conversation) => conversation.id === selectedId) ??
+  conversations[0] ??
+  null;
+
+  const messages = activeConversation?.messages ?? [];
+    
   const [analystMessage, setAnalystMessage] = useState<string>('');
+  const [isSendingMessage, setIsSendingMessage] = useState(false);
 
-  const handleSendAnalystMessage = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!analystMessage.trim()) return;
-    alert(`Mensagem enviada pelo analista: "${analystMessage}"`);
+  const handleSendAnalystMessage = async (e: React.FormEvent) => {
+  e.preventDefault();
+
+  const content = analystMessage.trim();
+
+  if (!content || !activeConversation || isSendingMessage) {
+    return;
+  }
+
+  try {
+    setIsSendingMessage(true);
+
+    const response = await fetch(
+      `/api/analyst/conversations/${activeConversation.id}/messages`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ content }),
+      }
+    );
+
+    const data = await response.json();
+
+    if (!response.ok) {
+      throw new Error(data.error || 'Não foi possível enviar a mensagem.');
+    }
+
+    setConversations((previous) =>
+      previous.map((conversation) =>
+        conversation.id === activeConversation.id
+          ? {
+              ...conversation,
+              messages: [...conversation.messages, data.message],
+              lastMessage: data.message.content,
+              time: new Date(data.message.createdAt).toLocaleTimeString(
+                'pt-BR',
+                {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                }
+              ),
+            }
+          : conversation
+      )
+    );
+
     setAnalystMessage('');
-  };
+  } catch (error) {
+    console.error('Erro ao enviar mensagem:', error);
+
+    alert(
+      error instanceof Error
+        ? error.message
+        : 'Ocorreu um erro ao enviar a mensagem.'
+    );
+  } finally {
+    setIsSendingMessage(false);
+  }
+};
 
   if (isCheckingSession) {
   return (
@@ -106,12 +216,25 @@ async function handleLogout() {
     alert('Não foi possível sair. Tente novamente.');
   }
 }
+  if (!activeConversation) {
+  return (
+    <div className="flex h-screen items-center justify-center bg-slate-100">
+      <p className="text-slate-500">
+        {isLoadingConversations
+          ? 'Carregando conversas...'
+          : conversationError
+            ? conversationError
+            : 'Nenhuma conversa aguardando atendimento.'}
+      </p>
+    </div>
+  );
+}
 
   return (
     <div className="flex h-screen bg-slate-100 font-sans antialiased overflow-hidden">
       {/* 1. Sidebar de Conversas */}
       <ConversationsSidebar
-        conversations={mockConversations}
+        conversations={conversations}
         activeId={selectedId}
         onSelectConversation={setSelectedId}
       />
@@ -160,58 +283,73 @@ async function handleLogout() {
         </div>
 
         {/* Histórico de Chat com Intervenção do Analista */}
-        <div className="flex-1 overflow-y-auto p-6 space-y-4 bg-slate-50/40">
-          <div className="space-y-1">
-            <p className="text-[11px] text-slate-400 font-medium">Nexo Assist <span className="text-blue-600 font-bold">IA</span></p>
-            <div className="bg-white border border-slate-200 text-slate-800 text-xs rounded-lg p-3 max-w-md shadow-sm">
-              Você tem 3 chamados abertos. Sobre qual deles quer saber? <span className="text-[10px] text-slate-400 ml-2">10:01</span>
-            </div>
-          </div>
+<div className="flex-1 overflow-y-auto p-6 space-y-4 bg-slate-50/40">
+  {messages.length === 0 ? (
+    <p className="text-center text-sm text-slate-400">
+      Nenhuma mensagem nesta conversa.
+    </p>
+  ) : (
+    messages.map((message: AnalystMessage) => {
+      const time = new Date(message.createdAt).toLocaleTimeString(
+        'pt-BR',
+        {
+          hour: '2-digit',
+          minute: '2-digit',
+        }
+      );
 
-          <div className="flex justify-end">
-            <div className="bg-slate-900 text-white text-xs rounded-lg px-3.5 py-2.5 max-w-md">
-              INC-20311 · Notebook lento após atualização <span className="text-[10px] text-slate-400 ml-2">10:02</span>
-            </div>
-          </div>
-
-          <div className="space-y-1">
-            <p className="text-[11px] text-slate-400 font-medium">Nexo Assist <span className="text-blue-600 font-bold">IA</span></p>
-            <div className="bg-white border border-slate-200 text-slate-800 text-xs rounded-lg p-3 max-w-md shadow-sm">
-              Está sem atualização há 5 dias, acima do prazo de 3 dias úteis para prioridade média. Quer que eu chame um analista? <span className="text-[10px] text-slate-400 ml-2">10:02</span>
-            </div>
-          </div>
-
-          <div className="flex justify-end">
-            <div className="bg-slate-900 text-white text-xs rounded-lg px-3.5 py-2.5 max-w-md">
-              Quero falar com um analista. <span className="text-[10px] text-slate-400 ml-2">10:04</span>
-            </div>
-          </div>
-
-          {/* Avisos de sistema de transição */}
-          <div className="text-center my-3 space-y-1">
-            <span className="block text-[11px] text-slate-500 bg-slate-200/50 px-3 py-1 rounded-full border border-slate-200 w-fit mx-auto">
-              🔄 Transferida para Suporte N2 · 10:05
-            </span>
-            <span className="block text-[11px] text-slate-500 bg-slate-200/50 px-3 py-1 rounded-full border border-slate-200 w-fit mx-auto">
-              🔒 Rafael Lima assumiu · agent pausado · 10:12
+      if (message.sender === 'SYSTEM') {
+        return (
+          <div key={message.id} className="text-center my-3">
+            <span className="inline-block text-[11px] text-slate-500 bg-slate-200/50 px-3 py-1 rounded-full border border-slate-200">
+              {message.content} · {time}
             </span>
           </div>
+        );
+      }
 
-          {/* Mensagem do Analista Humano */}
-          <div className="space-y-1">
-            <p className="text-[11px] text-emerald-700 font-semibold">Rafael Lima <span className="bg-emerald-100 text-emerald-800 text-[10px] px-1.5 py-0.2 rounded font-normal">Suporte N2</span></p>
-            <div className="bg-emerald-50 border border-emerald-200 text-slate-900 text-xs rounded-lg p-3.5 max-w-lg shadow-sm">
-              Oi, Ana! Aqui é o Rafael. Já li o histórico e vou verificar o driver de vídeo remotamente. Pode deixar o notebook ligado agora? <span className="text-[10px] text-slate-400 ml-2">10:12</span>
-            </div>
-          </div>
-
-          {/* Resposta do Usuário */}
-          <div className="flex justify-end">
+      if (message.sender === 'EMPLOYEE') {
+        return (
+          <div key={message.id} className="flex justify-end">
             <div className="bg-slate-900 text-white text-xs rounded-lg px-3.5 py-2.5 max-w-md">
-              Posso sim, está ligado. <span className="text-[10px] text-slate-400 ml-2">10:13</span>
+              {message.content}
+              <span className="text-[10px] text-slate-400 ml-2">
+                {time}
+              </span>
             </div>
           </div>
-        </div>
+        );
+      }
+
+      const isAnalyst = message.sender === 'ANALYST';
+
+      return (
+        <div key={message.id} className="space-y-1">
+          <p
+            className={`text-[11px] font-semibold ${
+              isAnalyst ? 'text-emerald-700' : 'text-slate-400'
+            }`}
+              >
+                {isAnalyst ? 'Analista' : 'Nexo Assist IA'}
+              </p>
+
+              <div
+                className={`border text-xs rounded-lg p-3.5 max-w-lg shadow-sm ${
+                  isAnalyst
+                    ? 'bg-emerald-50 border-emerald-200 text-slate-900'
+                    : 'bg-white border-slate-200 text-slate-800'
+                }`}
+              >
+                {message.content}
+                <span className="text-[10px] text-slate-400 ml-2">
+                  {time}
+                </span>
+              </div>
+            </div>
+          );
+        })
+      )}
+    </div>
 
         {/* Input Ativo do Analista */}
         <div className="p-4 bg-white border-t border-slate-200">
@@ -225,7 +363,8 @@ async function handleLogout() {
             />
             <button
               type="submit"
-              className="absolute right-2 top-2 bg-blue-600 hover:bg-blue-700 text-white p-1.5 rounded-md transition-colors flex items-center justify-center shadow-sm"
+              disabled={isSendingMessage || !analystMessage.trim()}
+              className="absolute right-2 top-2 bg-blue-600 hover:bg-blue-700 text-white p-1.5 rounded-md transition-colors flex items-center justify-center shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <Send size={14} />
             </button>
